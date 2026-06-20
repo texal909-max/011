@@ -1,11 +1,11 @@
-import google.generativeai as genai
+import requests
 from database import (
     GEMINI_API_KEY, BOT_PERSONA, SUPER_ADMIN_ID, ADMIN_PASSWORD,
     get_setting, add_message, get_history, get_user_profile,
     get_user, is_access_valid
 )
 
-genai.configure(api_key=GEMINI_API_KEY)
+OPENROUTER_API_KEY = GEMINI_API_KEY  # از همون متغیر استفاده می‌کنیم
 
 
 def get_role(user_id):
@@ -48,9 +48,9 @@ def build_system_prompt(user_id):
     profile_text = ""
     if profile:
         parts = []
-        if profile.get("name"):   parts.append(f"اسم کاربر: {profile['name']}")
+        if profile.get("name"):      parts.append(f"اسم کاربر: {profile['name']}")
         if profile.get("interests"): parts.append(f"علایق: {profile['interests']}")
-        if profile.get("note"):   parts.append(f"نکته: {profile['note']}")
+        if profile.get("note"):      parts.append(f"نکته: {profile['note']}")
         if parts:
             profile_text = "\n\nاطلاعات کاربر:\n" + "\n".join(parts)
     return f"اسم تو «{bot_name}» است.\n{persona}{profile_text}"
@@ -58,24 +58,36 @@ def build_system_prompt(user_id):
 
 def ask_ai(user_id, chat_id, user_message, save=True):
     history = get_history(user_id, chat_id)
-    gemini_history = []
+
+    messages = [{"role": "system", "content": build_system_prompt(user_id)}]
     for msg in history:
-        role = "user" if msg["role"] == "user" else "model"
-        gemini_history.append({"role": role, "parts": [msg["content"]]})
+        messages.append({"role": msg["role"], "content": msg["content"]})
+    messages.append({"role": "user", "content": user_message})
+
     try:
-        model = genai.GenerativeModel(
-            model_name="gemini-1.5-flash",
-            system_instruction=build_system_prompt(user_id),
+        response = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": "meta-llama/llama-3.1-8b-instruct:free",
+                "messages": messages,
+                "max_tokens": 2048,
+            },
+            timeout=30
         )
-        chat = model.start_chat(history=gemini_history)
-        response = chat.send_message(user_message)
-        reply = response.text
+        data = response.json()
+        reply = data["choices"][0]["message"]["content"]
+
         if save:
             add_message(user_id, chat_id, "user", user_message)
             add_message(user_id, chat_id, "assistant", reply)
         return reply
+
     except Exception as e:
-        return f"⚠️ خطا: {str(e)[:100]}"
+        return f"⚠️ خطا: {str(e)[:150]}"
 
 
 def extract_text(file_bytes, filename):
